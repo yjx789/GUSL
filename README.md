@@ -34,9 +34,12 @@ GUSL includes the following components:
 
 ```text
 GUSL/
-├── 1_model/            # Code and/or saved components for the first-stage model
-├── 2_model/            # Code and/or saved components for the second-stage model
-├── lib/                # Supporting functions and model utilities
+├── 1_model/            # Stage-1 VoxelHop and regression models
+├── 2_model/            # Stage-2 VoxelHop and regression models
+├── lib/
+│   ├── encoder/        # Saab/VoxelHop feature extraction
+│   ├── feat/           # LNT and RFT feature processing
+│   └── utils/          # ROI, residual correction, metrics, and 3D utilities
 ├── main.py             # Example workflow and main entry point
 ├── prostate_seg.py     # Prostate segmentation pipeline
 ├── environment.yml     # Conda environment specification
@@ -56,34 +59,69 @@ cd GUSL
 conda env create -f environment.yml
 ```
 
-Activate the environment using the environment name specified in `environment.yml`:
+Activate the Python 3.8 environment specified in `environment.yml`:
 
 ```bash
-conda activate <environment-name>
+conda activate py3.8
 ```
 
-### Option 2: pip
+### Option 2: explicit Conda package export
 
-Create and activate a Python virtual environment, then install the required packages:
+`requirements.txt` is an explicit Linux Conda package export rather than a pip requirements file. It can be used with:
 
 ```bash
-git clone https://github.com/yjx789/GUSL.git
-cd GUSL
-
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+conda create --name py3.8 --file requirements.txt
+conda activate py3.8
 ```
 
-On Windows, activate the environment with:
+Important runtime packages include NumPy, SciPy, scikit-image, scikit-learn, SimpleITK, OpenCV, XGBoost, Matplotlib, pandas, and joblib.
 
-```bash
-.venv\Scripts\activate
+## Required Model Files
+
+Inference expects the following model artifacts:
+
+```text
+1_model/
+├── VoxelHop_3.pkl
+├── level1.pkl
+├── level2.pkl
+├── level3.pkl
+├── level4.pkl
+└── level5.pkl
+
+2_model/
+├── VoxelHop_3.pkl
+├── whole_level1.pkl
+├── whole_level2.pkl
+├── whole_level3.pkl
+├── whole_level4.pkl
+└── whole_level5.pkl
 ```
+
+`1_model/level1.pkl` and `2_model/whole_level1.pkl` exceed GitHub's 100 MB per-file limit and are not stored in this repository. Obtain these two files separately and place them at the paths shown above before running inference. The remaining model files are included.
 
 ## Data Preparation
 
-Prepare the prostate MRI volumes and their corresponding segmentation masks before running the code.
+Prepare the prostate MRI volumes and, for evaluation, their corresponding segmentation masks before running the code. The inference API accepts a 3D `SimpleITK.Image`, which can be loaded from NIfTI or DICOM data.
+
+NIfTI example:
+
+```python
+import SimpleITK as sitk
+
+image = sitk.ReadImage("/path/to/t2.nii.gz")
+```
+
+DICOM example:
+
+```python
+import SimpleITK as sitk
+
+reader = sitk.ImageSeriesReader()
+dicom_files = reader.GetGDCMSeriesFileNames("/path/to/dicom/folder")
+reader.SetFileNames(dicom_files)
+image = reader.Execute()
+```
 
 The exact input paths, file organization, preprocessing settings, and training/testing options should be configured according to the example in [`main.py`](./main.py). Make sure that:
 
@@ -97,7 +135,7 @@ Medical data are **not included** in this repository. Users are responsible for 
 
 ## Usage
 
-A complete usage example is provided in [`main.py`](./main.py).
+A usage example is provided in [`main.py`](./main.py). The checked-in implementation performs inference with pretrained models; it does not contain a model-training entry point.
 
 First, open `main.py` and update the dataset paths, output paths, model settings, and execution mode as needed. Then run:
 
@@ -105,7 +143,29 @@ First, open `main.py` and update the dataset paths, output paths, model settings
 python main.py
 ```
 
-Depending on the configuration in `main.py`, the script can be used to execute the demonstrated GUSL workflow, including data loading, model training or inference, and generation of prostate segmentation results.
+The example currently contains machine-specific paths. Update its `root` and DICOM input path before running it. The `root` path must end with a path separator because the implementation constructs model paths by string concatenation.
+
+The inference class can also be called directly:
+
+```python
+from pathlib import Path
+
+import SimpleITK as sitk
+
+from prostate_seg import JiaxinProstGlandProject
+
+root = str(Path.cwd()) + "/"
+image = sitk.ReadImage("/path/to/t2.nii.gz")
+
+model = JiaxinProstGlandProject(root, image, gpu=False)
+stage1_mask = model.stage1()
+stage2_mask = model.stage2(stage1_mask)
+
+print("Stage 1 shape:", stage1_mask.shape)
+print("Stage 2 shape:", stage2_mask.shape)
+```
+
+Both results are binary NumPy arrays returned in the input volume dimensions. Internally, Stage 1 resizes the image to `128 × 128 × 24`; Stage 2 crops around the Stage-1 prediction and resizes that region to `128 × 128 × 18`. Final masks are cleaned using morphological closing and connected-component filtering. The `gpu` argument is retained for compatibility, but the current code does not use it to select a GPU execution path.
 
 For implementation details of the segmentation pipeline, see:
 
@@ -126,10 +186,11 @@ lib/
 ```text
 1. Clone the repository
 2. Create the Python environment
-3. Prepare MRI volumes and segmentation masks
-4. Update paths and parameters in main.py
-5. Run: python main.py
-6. Review the generated models, probability maps, and segmentation masks
+3. Add the two separately distributed Level-1 model files
+4. Prepare MRI volumes and optional evaluation masks
+5. Update the paths in main.py
+6. Run: python main.py
+7. Review the generated segmentation arrays
 ```
 
 ## Citation
