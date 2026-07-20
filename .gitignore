@@ -1,0 +1,7 @@
+/2_model_new/
+/data/
+/img/
+
+# GitHub rejects individual files larger than 100 MB without Git LFS.
+/1_model/level1.pkl
+/2_model/whole_level1.pkl
